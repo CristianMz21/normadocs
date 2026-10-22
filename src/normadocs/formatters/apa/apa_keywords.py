@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING, Any, cast
 
 from docx.shared import Inches
+from docx.oxml.ns import qn
 
 from ...utils.docx_helpers import paragraph_style_name
 
@@ -191,6 +192,10 @@ class APAKeywordsHandler:
         """
         for p in self.doc.paragraphs:
             if not p.text.strip().startswith(_NOTA_PREFIX):
+                continue
+            # Skip paragraphs with embedded images: rebuilding their runs
+            # would drop the w:drawing element (the image itself).
+            if p._element.findall(f".//{qn('w:drawing')}"):
                 continue
             self._format_single_nota_paragraph(p)
 

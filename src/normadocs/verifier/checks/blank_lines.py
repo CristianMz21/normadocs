@@ -42,6 +42,11 @@ class BlankLinesCheck:
         for i, para in enumerate(paragraphs):
             if para.text.strip():
                 continue
+            # A paragraph containing only an image (w:drawing) is a figure,
+            # not a blank line — APA 7 keeps figures with caption above and
+            # note below, so the image paragraph itself has no text.
+            if para._element.findall(f".//{qn('w:drawing')}"):
+                continue
             if i < first_heading:
                 continue
             if self._is_table_associated(para):
