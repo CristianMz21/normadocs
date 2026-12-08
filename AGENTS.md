@@ -1,11 +1,11 @@
 # AGENTS.md
 
 Compact guide for OpenCode sessions in this repository. Executable sources
-win over prose: when `CLAUDE.md` or `docs/AGENTS.md` disagree with
-`pyproject.toml`, `Makefile`, `.github/workflows/ci.yml`, or `src/`, trust
-the latter (both docs files are stale in places — version numbers, removed
-files like `cli_helpers.py`/`standards/loader.py`, Bandit skips). Published
-docs source is `docs/src/` (`docs/mkdocs.yml` → `docs_dir: src`).
+win over prose: when `CLAUDE.md` (project brief) or `docs/AGENTS.md` (detailed
+code-style guide) disagree with `pyproject.toml`, `Makefile`,
+`.github/workflows/ci.yml`, or `src/`, trust the latter — all three agent
+files are kept aligned, but executable config still wins on any conflict.
+Published docs source is `docs/src/` (`docs/mkdocs.yml` → `docs_dir: src`).
 
 ## Project in one paragraph
 

@@ -2,6 +2,8 @@
 
 Agentic coding guidelines for NormaDocs — Markdown to academic DOCX/PDF converter.
 
+> **Source of truth:** the root [`AGENTS.md`](../AGENTS.md) covers workflow, commands and quality gates; executable config (`pyproject.toml`, `Makefile`, `.github/workflows/ci.yml`) wins on any conflict. This file covers detailed code-style conventions only — command details are kept brief here to avoid drift between the two files.
+
 ## Project Overview
 
 NormaDocs converts Markdown documents to academic-standard DOCX/PDF formats (APA 7th, ICONTEC, IEEE). The pipeline has three stages: **Preprocessor** → **Pandoc** → **Formatter**.
@@ -20,7 +22,7 @@ make install          # Install dev dependencies: pip install -e ".[dev]"
 ### Testing
 ```bash
 make test            # Run all tests with verbose output
-make test-cov        # Run tests with coverage (minimum 78%)
+make test-cov        # Run tests with coverage (Makefile gate 86%; CI enforces 78%)
 
 # Single test file
 pytest tests/test_cli.py -v
@@ -35,13 +37,13 @@ pytest tests/ -k "test_convert" -v
 ### Linting
 ```bash
 make lint            # ruff check + ruff format check + mypy + pyright
-make format          # Auto-fix linting issues: ruff format . && ruff check --fix .
+make format          # Auto-fix linting issues in src/ tests/ only (scripts/ excluded)
 ```
 
 ### Security
 ```bash
-make security        # Bandit scan (skips B404, B603, B607 for intentional subprocess calls)
-make semgrep         # Semgrep advanced SAST (p/python + p/security-audit)
+make security        # Bandit scan (no skips configured; subprocess goes through utils/subprocess.py)
+make semgrep         # Semgrep advanced SAST (p/python + p/security-audit + .semgrep/security.yml)
 make gitleaks        # Secret scan over git history (needs gitleaks binary)
 ```
 
@@ -68,7 +70,7 @@ make clean           # Remove build artifacts and caches
 
 ### Formatting
 - Use **ruff format** for all formatting (4-space indent, etc.)
-- Use `python -m ruff format .` or `make format` to auto-format
+- Use `make format` to auto-format (scoped to `src/ tests/`; `scripts/` is excluded from ruff)
 
 ### Imports
 - **Order**: Standard library → Third-party → Local (following isort rules)
@@ -143,22 +145,22 @@ class DocumentMetadata:
 - **Chaining exceptions**: Use `raise ... from None` to suppress traceback for expected errors
 
 ```python
-# CLI error handling pattern
+# CLI error handling pattern: the converter raises NormaDocsError
+# subclasses; cli.py is the only place that turns them into exits.
 try:
-    content = input_path.read_text(encoding="utf-8")
-    clean_md, meta = preprocessor.process(content)
-except Exception as e:
-    typer.echo(f"Error processing Markdown: {e}", err=True)
+    Converter.convert_document(input_file, opts)
+except NormaDocsError as e:
+    typer.echo(f"Error: {e}", err=True)
     raise typer.Exit(code=1) from None
 
-# Subprocess error handling pattern
-try:
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        print(f"  ✗ Pandoc error:\n{result.stderr}", file=sys.stderr)
-        return False
-except FileNotFoundError:
-    print("  ✗ Error: Pandoc not found on the system.", file=sys.stderr)
+# Subprocess pattern: always go through utils/subprocess.py. It resolves
+# the binary on PATH (FileNotFoundError = pandoc/libreoffice missing) and,
+# with check=True (default), raises CommandFailedError on non-zero exit.
+from .utils.subprocess import run_command
+
+result = run_command(cmd, check=False)
+if result.returncode != 0:
+    logger.error("Pandoc error: %s", result.stderr)
     return False
 ```
 
@@ -179,7 +181,9 @@ logger = logging.getLogger("normadocs")
 - Place tests in `tests/` directory with `test_*.py` naming
 
 ```python
-from unittest.mock import MagicMock, patch
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 from typer.testing import CliRunner
 
 from normadocs.cli import app
@@ -187,19 +191,23 @@ from normadocs.cli import app
 runner = CliRunner()
 
 class TestCLI(unittest.TestCase):
-    @patch("normadocs.cli.PandocRunner")
-    @patch("normadocs.cli.get_formatter")
-    def test_convert_command_success(self, mock_get_fmt, mock_pandoc):
-        with runner.isolated_filesystem():
-            with open("test.md", "w") as f:
-                f.write("# Title\n\nContent")
-            result = runner.invoke(app, ["test.md"])
+    # Orchestration lives in converter.py, so patch there — cli.py is a
+    # thin Typer shell. (CliRunner.isolated_filesystem was removed in
+    # typer 0.26; use tempfile.TemporaryDirectory as in tests/test_cli.py.)
+    @patch("normadocs.converter.PandocRunner")
+    @patch("normadocs.converter.get_formatter")
+    @patch("normadocs.converter.MarkdownPreprocessor")
+    def test_convert_command_success(self, mock_pre, mock_get_fmt, mock_pandoc):
+        with tempfile.TemporaryDirectory() as tmp:
+            test_md = Path(tmp) / "test.md"
+            test_md.write_text("# Title\n\nContent", encoding="utf-8")
+            result = runner.invoke(app, [str(test_md)])
             self.assertEqual(result.exit_code, 0)
 ```
 
 ### Architecture Patterns
 
-**Pipeline Pattern** (Preprocessor → Pandoc → Formatter):
+**Pipeline Pattern** (Preprocessor → Pandoc → Formatter): `Converter.convert_document(input_file, opts)` in `converter.py` orchestrates the stages; `cli.py` only builds `ConvertOptions` and calls it:
 ```
 MarkdownPreprocessor.process(content) → (clean_md, DocumentMetadata)
        ↓
@@ -251,12 +259,12 @@ Standards are defined in `src/normadocs/standards/` as YAML files:
 
 ```
 src/normadocs/standards/
-├── __init__.py      # StandardLoader + preloaded configs
-├── loader.py        # StandardLoader class
-├── schema.py        # Default configs for each standard
-├── apa7.yaml        # APA 7th Edition configuration
-├── icontec.yaml     # ICONTEC (NTC 1486) configuration
-└── ieee.yaml        # IEEE 8th Edition configuration
+├── __init__.py          # StandardLoader + preloaded configs + style-key mapping (apa/apa7 → apa7)
+├── schema.py            # Default configs for each standard
+├── apa7.yaml            # APA 7th Edition configuration
+├── apa7estudiante.yaml  # APA 7 student profile (CLI default)
+├── icontec.yaml         # ICONTEC (NTC 1486) configuration
+└── ieee.yaml            # IEEE 8th Edition configuration
 ```
 
 **Config Structure** (apa7.yaml example):
@@ -302,30 +310,34 @@ final = merge_with_defaults(custom_config, "apa")
 # Via get_config helper (dot notation)
 body_font = self.get_config("fonts", "body", "name", default="Times New Roman")
 
-# Or directly from config dict
-body_font = self.config.get("fonts", {}).get("body", {}).get("name", "Times New Roman")
+# Avoid chained .get() on nested config in formatters — go through
+# get_config(*keys, default=...) so missing levels fall back cleanly.
 ```
 
 ### File Structure
 ```
 src/normadocs/
 ├── __init__.py              # Package init (version, exports)
-├── cli.py                   # Typer CLI entry point
-├── cli_helpers.py           # CLI helper functions (orchestration)
-├── config.py                # Constants (PAGEBREAK_OPENXML, OUTPUT_DIR)
-├── models.py                # Dataclasses (DocumentMetadata, ProcessOptions)
+├── cli.py                   # Typer CLI entry point (thin shell)
+├── converter.py             # Converter.convert_document orchestration (all stages)
+├── exceptions.py            # NormaDocsError hierarchy
+├── config.py                # Constants (PAGEBREAK_OPENXML, DEFAULT_OUTPUT_DIR, METADATA_FIELDS)
+├── models.py                # Dataclasses (DocumentMetadata, ProcessOptions, ConvertOptions)
 ├── preprocessor.py          # MarkdownPreprocessor (Stage 1)
 ├── pandoc_client.py         # PandocRunner (Stage 2)
 ├── pdf_generator.py         # PDFGenerator (LibreOffice/WeasyPrint fallback)
 ├── languagetool_client.py   # LanguageTool API client
+├── codeimage_processor.py   # {code} blocks rendered as images
+├── sql_formatter.py         # SQL formatting for code images
+├── ocr.py                   # OCR helpers (tesseract; tests use the `ocr` marker)
 ├── standards/               # YAML configuration files
-│   ├── __init__.py          # StandardLoader + preloaded configs
-│   ├── loader.py            # StandardLoader class
+│   ├── __init__.py          # StandardLoader + preloaded configs + style-key mapping
 │   ├── schema.py            # Default configs + merge utilities
 │   ├── apa7.yaml            # APA 7th Edition configuration
+│   ├── apa7estudiante.yaml  # APA 7 student profile (CLI default)
 │   ├── icontec.yaml         # ICONTEC (NTC 1486) configuration
 │   └── ieee.yaml            # IEEE 8th Edition configuration
-└── formatters/
+├── formatters/
     ├── __init__.py          # get_formatter() factory + load_standard_config()
     ├── base.py              # Abstract DocumentFormatter (ABC)
     ├── apa/
@@ -337,9 +349,12 @@ src/normadocs/
     │   ├── apa_paragraphs.py # Paragraph formatting (reads config)
     │   ├── apa_tables.py    # Tables + captions (reads config)
     │   ├── apa_figures.py   # Figures + captions (reads config)
-    │   └── apa_keywords.py  # Keywords + foreign words
+    │   ├── apa_keywords.py  # Keywords + foreign words
+    │   ├── apa_citations.py # In-text citations + reference list formatting
+    │   └── apa_equations.py # Display-equation numbering
     ├── icontec.py           # ICONTEC formatter
     └── ieee.py              # IEEE 8th Edition formatter
+└── verifier/                # APA 7 post-conversion verification (apa_verifier + checks/)
 ```
 
 ---
@@ -350,9 +365,9 @@ Ruff configuration (from `pyproject.toml`):
 - **Line length**: 100
 - **Target Python**: 3.10
 - **Rules enabled**: E, F, W, I, UP, B, SIM, RUF
-- **Ignored**: E501 (line too long), B008 (function calls in argument defaults for Typer)
+- **Ignored**: none (`ignore = []`). Zero-suppression: no `# noqa`/`# type: ignore`/`# nosec` anywhere in `src/` or `tests/` — CI sets `RUFF_NOQA=1` and fails on any GitHub annotation.
 
-Bandit skips: B404, B603, B607 (subprocess calls to pandoc/libreoffice are intentional).
+Bandit: no skips configured (only `exclude_dirs` in `[tool.bandit]`); subprocess calls to pandoc/libreoffice are intentional but must go through `utils/subprocess.py`.
 
 ---
 
@@ -372,4 +387,4 @@ Bandit skips: B404, B603, B607 (subprocess calls to pandoc/libreoffice are inten
 
 7. **Markdown preprocessing**: The preprocessor joins hard-wrapped lines, converts multiline tables to pipe tables, and inserts page breaks before H1 headings.
 
-8. **Coverage minimum**: 78% — new code should maintain or exceed this threshold.
+8. **Coverage minimum**: 78% in CI/`pyproject.toml`; `make test-cov` locally gates at 86% — new code should maintain or exceed both.

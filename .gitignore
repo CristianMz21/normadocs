@@ -96,5 +96,7 @@ docs/site/
 .zcode/
 .claude/
 .kiro/
+.piercode/
+.todos.json
 skills-lock.json
 scripts/bootstrap-sdd.sh
