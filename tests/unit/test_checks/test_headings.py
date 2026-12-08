@@ -37,17 +37,20 @@ class TestHeadingsCheck(unittest.TestCase):
 
         h1 = doc.add_heading("Heading 1", level=1)
         h1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        h1.paragraph_format.keep_with_next = True
         for run in h1.runs:
             run.bold = True
 
         h2 = doc.add_heading("Heading 2", level=2)
         h2.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        h2.paragraph_format.keep_with_next = True
         for run in h2.runs:
             run.bold = True
             run.italic = True
 
         h3 = doc.add_heading("Heading 3", level=3)
         h3.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        h3.paragraph_format.keep_with_next = True
         for run in h3.runs:
             run.bold = True
             run.italic = True

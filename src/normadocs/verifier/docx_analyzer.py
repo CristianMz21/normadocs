@@ -56,6 +56,8 @@ class DOCXParagraphInfo:
     line_spacing: float | None
     runs: list[dict[str, Any]] = field(default_factory=list)
     is_list_item: bool = False
+    keep_with_next: bool = False
+    line_breaks: int = 0
 
 
 @dataclass
@@ -198,6 +200,8 @@ class DOCXAnalyzer:
             line_spacing=self._effective_line_spacing(p),
             runs=self._extract_runs_data(p),
             is_list_item=self._has_list_numbering(p),
+            keep_with_next=self._effective_keep_with_next(p),
+            line_breaks=self._count_manual_line_breaks(p),
         )
 
     @staticmethod
@@ -207,6 +211,22 @@ class DOCXAnalyzer:
         if p_pr is None:
             return False
         return p_pr.find(qn("w:numPr")) is not None
+
+    @staticmethod
+    def _effective_keep_with_next(p: Paragraph) -> bool:
+        """Return direct or style-inherited keep-with-next for a paragraph."""
+        direct = p.paragraph_format.keep_with_next
+        if direct is not None:
+            return bool(direct)
+        if p.style is not None:
+            return bool(p.style.paragraph_format.keep_with_next)
+        return False
+
+    @staticmethod
+    def _count_manual_line_breaks(p: Paragraph) -> int:
+        """Count in-paragraph manual breaks (``w:br``/``w:cr``), excluding page breaks."""
+        breaks = sum(1 for br in p._element.iter(qn("w:br")) if br.get(qn("w:type")) != "page")
+        return breaks + len(p._element.findall(f".//{qn('w:cr')}"))
 
     def _extract_runs_data(self, p: Paragraph) -> list[dict[str, Any]]:
         style_font = p.style.font if p.style is not None else None

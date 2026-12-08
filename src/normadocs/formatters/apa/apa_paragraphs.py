@@ -37,6 +37,9 @@ _HEADING_1 = HEADING_1_STYLE
 _HEADING_5 = HEADING_5_STYLE
 _RUN_IN_HEADINGS = (HEADING_4_STYLE, _HEADING_5)
 _BLOCK_QUOTE_STYLES = frozenset({"Block Text", "Block Quote", "Quote"})
+_CODE_STYLES = frozenset({"Source Code", "Source", "Code", "Preformatted", "HTMLPre"})
+_PAGE_BREAK_TYPE = "page"
+_MERGEABLE_BODY_STYLES = (BODY_TEXT_STYLE, NORMAL_STYLE, "First Paragraph")
 
 _CITATION_RE = re.compile(
     r"\(([A-ZÁ-Ú][a-záéíóúñ]+(?: et al\.)?)\s+y\s+([A-ZÁ-Ú][a-záéíóúñ]+),\s*(\d{4})\)"
@@ -206,6 +209,136 @@ class APAParagraphsHandler:
         if not self._has_page_break_before(paragraph):
             paragraph.paragraph_format.page_break_before = True
 
+    def _normalize_manual_line_breaks(self) -> None:
+        """Replace in-paragraph manual breaks with a single space.
+
+        APA 7 body text flows: a manual line break (``<w:br/>`` without a
+        page type, or ``<w:cr/>``) inside a paragraph is not paragraph
+        spacing — separation comes from double line spacing alone. Pandoc
+        emits such breaks for Markdown hard breaks (trailing double space
+        or backslash), which the preprocessor deliberately preserves for
+        non-APA styles; the APA formatter converts them here. Page breaks
+        and code-style paragraphs (verbatim lines) are left untouched.
+        """
+        for p in self.doc.paragraphs:
+            if paragraph_style_name(p) in _CODE_STYLES:
+                continue
+            for br in list(p._element.iter(qn("w:br"))):
+                if br.get(qn("w:type")) == _PAGE_BREAK_TYPE:
+                    continue
+                self._replace_break_with_space(br)
+            for cr in list(p._element.iter(qn("w:cr"))):
+                self._replace_break_with_space(cr)
+
+    @staticmethod
+    def _replace_break_with_space(break_el: Any) -> None:
+        """Swap a break element for a preserved-space text node, in place."""
+        parent = break_el.getparent()
+        if parent is None:
+            return
+        space = OxmlElement("w:t")
+        space.set(qn("xml:space"), "preserve")
+        space.text = " "
+        parent.replace(break_el, space)
+
+    def remove_empty_body_paragraphs(self) -> None:
+        """Remove empty body paragraphs; convert page-break carriers.
+
+        APA 7 separates blocks with double spacing, never with blank
+        paragraphs. Empty paragraphs before the first level-1 heading are
+        the prescribed cover-page spacers and are preserved. An empty
+        paragraph that only carries a page break (Pandoc/preprocessor
+        OpenXML carrier) is converted into ``page_break_before`` on the
+        following paragraph — unless a table intervenes, since tables
+        cannot carry page-break-before. Image/math paragraphs and the
+        final section-properties paragraph are never removed.
+        """
+        paragraphs = list(self.doc.paragraphs)
+        boundary = self._cover_boundary(paragraphs)
+        indexed = list(enumerate(paragraphs))
+        for index, p in enumerate(paragraphs):
+            if p.text.strip():
+                continue
+            if self._is_page_break_carrier(p):
+                # A carrier feeding body content converts even when it
+                # sits right before the boundary heading itself.
+                self._convert_carrier(p, indexed[index + 1 :], boundary)
+            elif index >= boundary and self._is_removable_empty(p):
+                self._remove_element(p)
+
+    @staticmethod
+    def _cover_boundary(paragraphs: list[ParagraphType]) -> int:
+        """Return the index where body content starts (after cover spacers)."""
+        for index, p in enumerate(paragraphs):
+            if paragraph_style_name(p) == _HEADING_1 and p.text.strip():
+                return index
+        for index, p in enumerate(paragraphs):
+            if p.text.strip():
+                return index
+        return len(paragraphs)
+
+    @staticmethod
+    def _is_removable_empty(p: ParagraphType) -> bool:
+        """Return whether an empty paragraph carries no non-text content."""
+        if p._element.findall(f".//{qn('w:drawing')}"):
+            return False
+        if p._element.findall(f".//{qn('m:oMath')}"):
+            return False
+        if p._element.findall(f".//{qn('w:object')}"):
+            return False
+        p_pr = p._element.find(qn("w:pPr"))
+        return p_pr is None or (
+            p_pr.find(qn("w:sectPr")) is None and p_pr.find(qn("w:pBdr")) is None
+        )
+
+    @staticmethod
+    def _is_page_break_carrier(p: ParagraphType) -> bool:
+        """Return whether an empty paragraph exists only to carry a page break."""
+        if p.paragraph_format.page_break_before:
+            return True
+        return any(br.get(qn("w:type")) == _PAGE_BREAK_TYPE for br in p._element.iter(qn("w:br")))
+
+    def _convert_carrier(
+        self,
+        carrier: ParagraphType,
+        following: list[tuple[int, ParagraphType]],
+        boundary: int,
+    ) -> None:
+        """Move a carrier paragraph's page break onto the next body paragraph."""
+        target = next(
+            (
+                (idx, p)
+                for idx, p in following
+                if p.text.strip() or p._element.findall(f".//{qn('w:drawing')}")
+            ),
+            None,
+        )
+        if target is None:
+            self._remove_element(carrier)
+            return
+        target_index, target_para = target
+        if target_index < boundary or self._table_between(carrier, target_para):
+            return
+        target_para.paragraph_format.page_break_before = True
+        self._remove_element(carrier)
+
+    @staticmethod
+    def _table_between(carrier: ParagraphType, target: ParagraphType) -> bool:
+        """Return whether a table sits between a carrier and its target paragraph."""
+        sibling = carrier._element.getnext()
+        while sibling is not None and sibling is not target._element:
+            if sibling.tag == qn("w:tbl"):
+                return True
+            sibling = sibling.getnext()
+        return False
+
+    @staticmethod
+    def _remove_element(p: ParagraphType) -> None:
+        """Detach a paragraph element from its parent, when still attached."""
+        parent = p._element.getparent()
+        if parent is not None:
+            parent.remove(p._element)
+
     def process(self) -> None:
         """Iterate through paragraphs to apply APA 7 formatting.
 
@@ -220,6 +353,10 @@ class APAParagraphsHandler:
         styles_handler = APAStylesHandler(self.doc, self.config)
         state = ParagraphState(heading_levels=self._build_heading_level_map())
 
+        # Flow text first, then drop blank paragraphs: run-in heading
+        # merging and heading keep-with-next must see the clean sequence.
+        self._normalize_manual_line_breaks()
+        self.remove_empty_body_paragraphs()
 
         for p in self.doc.paragraphs:
             style_name = paragraph_style_name(p)
@@ -534,13 +671,20 @@ class APAParagraphsHandler:
         from docx.text.paragraph import Paragraph
 
         next_el = p._element.getnext()
+        while next_el is not None and next_el.tag == qn("w:p"):
+            candidate = Paragraph(next_el, p._parent)
+            if candidate.text.strip() or not self._is_removable_empty(candidate):
+                break
+            following = next_el.getnext()
+            self._remove_element(candidate)
+            next_el = following
         if next_el is None or next_el.tag != qn("w:p"):
             return False
         if next_el.findall(f".//{qn('w:drawing')}") or next_el.findall(f".//{qn('w:hyperlink')}"):
             return False
         next_p = Paragraph(next_el, p._parent)
         next_style = next_p.style.name if next_p.style else ""
-        if next_style not in (BODY_TEXT_STYLE, NORMAL_STYLE, "First Paragraph"):
+        if next_style not in _MERGEABLE_BODY_STYLES:
             return False
         if not next_p.text.strip():
             return False
@@ -1005,7 +1149,7 @@ class APAParagraphsHandler:
         if p._element.findall(f".//{qn('w:br')}"):
             return True
         style_name = p.style.name if p.style else ""
-        return style_name in ("Source Code", "Source", "Code", "Preformatted", "HTMLPre")
+        return style_name in _CODE_STYLES
 
     def _build_format_groups(
         self, p: ParagraphType

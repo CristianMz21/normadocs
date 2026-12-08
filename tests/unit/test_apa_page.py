@@ -308,16 +308,11 @@ class TestAddSectionPageBreaks(unittest.TestCase):
 
             self.assertIsNotNone(referencias_para)
 
-            # Check if there's a page break element before it
-            prev_elem = referencias_para._element.getprevious()
-            has_page_break = False
-            while prev_elem is not None:
-                if any(br.get(qn("w:type")) == "page" for br in prev_elem.iter(qn("w:br"))):
-                    has_page_break = True
-                    break
-                prev_elem = prev_elem.getprevious()
-
-            self.assertTrue(has_page_break, "Referencias should have a page break before it")
+            # Real page break on the heading itself, no carrier paragraph.
+            self.assertTrue(
+                referencias_para.paragraph_format.page_break_before,
+                "Referencias should have a page break before it",
+            )
         finally:
             os.unlink(temp_path)
 

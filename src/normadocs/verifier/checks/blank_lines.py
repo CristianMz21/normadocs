@@ -1,9 +1,10 @@
 """Blank-lines verification for APA 7th Edition.
 
 Reports every empty body paragraph because APA 7 uses paragraph spacing,
-not blank paragraphs, to separate blocks. Three intentional blanks are
-excluded: page-break carriers before References/Appendices headings,
-paragraphs inside the cover region, and blanks adjacent to tables.
+not blank paragraphs, to separate blocks. Intentional blanks are
+excluded: page-break carriers (a paragraph whose only content is a page
+break before following content), paragraphs inside the cover region, and
+blanks adjacent to tables.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ from typing import TYPE_CHECKING, Literal
 
 from docx.oxml.ns import qn
 
-from ...config import is_section_break_heading
 from ...utils.docx_helpers import paragraph_style_name
 from .. import CheckCategory, VerificationIssue
 
@@ -51,7 +51,7 @@ class BlankLinesCheck:
                 continue
             if self._is_table_associated(para):
                 continue
-            if self._is_section_break_carrier(paragraphs, i, para):
+            if self._is_page_break_carrier(paragraphs, i, para):
                 continue
             issues.append(self._blank_issue(i, ctx.strict))
         return issues
@@ -75,18 +75,18 @@ class BlankLinesCheck:
             return True
         return idx + 1 < len(children) and children[idx + 1].tag == qn("w:tbl")
 
-    def _is_section_break_carrier(
+    def _is_page_break_carrier(
         self, paragraphs: list[Paragraph], index: int, para: Paragraph
     ) -> bool:
+        """Return whether the paragraph only carries a page break to following content.
+
+        A carrier before any following content (heading, body paragraph or
+        figure) is a real page break, not a blank line; only a carrier
+        with nothing after it renders as a stray blank paragraph.
+        """
         if not self._has_page_break(para):
             return False
-        for nxt in paragraphs[index + 1 :]:
-            if not nxt.text.strip():
-                continue
-            if not paragraph_style_name(nxt).startswith("Heading"):
-                return False
-            return is_section_break_heading(nxt.text)
-        return False
+        return any(nxt.text.strip() for nxt in paragraphs[index + 1 :])
 
     def _has_page_break(self, para: Paragraph) -> bool:
         if para.paragraph_format.page_break_before:

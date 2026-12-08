@@ -200,13 +200,8 @@ class APAPageHandler:
         return is_section_break_heading(heading_text)
 
     def _insert_page_break_before(self, p: Any) -> None:
-        br_para = OxmlElement("w:p")
-        br_run = OxmlElement("w:r")
-        br = OxmlElement("w:br")
-        br.set(qn("w:type"), "page")
-        br_run.append(br)
-        br_para.append(br_run)
-        p._element.addprevious(br_para)
+        """Force a real page break before a paragraph (no carrier paragraph)."""
+        p.paragraph_format.page_break_before = True
 
     def add_section_page_breaks(self) -> None:
         """Add section breaks only when one is not already before the heading.

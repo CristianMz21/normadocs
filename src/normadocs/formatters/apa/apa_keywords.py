@@ -182,10 +182,6 @@ class APAKeywordsHandler:
         a page break, inserting another break here would strand the title on
         its own page.
         """
-
-        from docx.oxml import OxmlElement
-        from docx.oxml.ns import qn
-
         from .apa_page import APAPageHandler
 
         paragraphs = self.doc.paragraphs
@@ -197,13 +193,7 @@ class APAKeywordsHandler:
                         break
                     if self._preceded_by_repeated_title_with_break(paragraphs, idx):
                         break
-                    break_paragraph = OxmlElement("w:p")
-                    break_run = OxmlElement("w:r")
-                    page_break = OxmlElement("w:br")
-                    page_break.set(qn("w:type"), "page")
-                    break_run.append(page_break)
-                    break_paragraph.append(break_run)
-                    p._element.addprevious(break_paragraph)
+                    p.paragraph_format.page_break_before = True
                     break
 
     def format_nota_italic(self) -> None:

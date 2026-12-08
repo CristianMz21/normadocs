@@ -91,8 +91,8 @@ class TestFormatKeywords(unittest.TestCase):
 
             os.unlink(temp_path)
 
-    def test_introduction_break_uses_valid_openxml_paragraph(self):
-        """The introduction break must be a valid paragraph/run/br structure."""
+    def test_introduction_break_uses_page_break_before(self):
+        """The introduction break is a real page break on the heading, no carrier."""
         paragraphs = [
             {"text": "Abstract", "style": "Heading 1"},
             {"text": "This is the abstract content.", "style": "Normal"},
@@ -105,12 +105,12 @@ class TestFormatKeywords(unittest.TestCase):
             meta = DocumentMetadata(title="Test", author="Author")
             formatter._format_keywords(meta)
             intro = next(p for p in formatter.doc.paragraphs if p.text == "Introduction")
+            self.assertTrue(intro.paragraph_format.page_break_before)
             previous = intro._element.getprevious()
             self.assertIsNotNone(previous)
-            self.assertEqual(previous.tag, qn("w:p"))
             self.assertEqual(
                 [br.get(qn("w:type")) for br in previous.iter(qn("w:br"))],
-                ["page"],
+                [],
             )
         finally:
             import os

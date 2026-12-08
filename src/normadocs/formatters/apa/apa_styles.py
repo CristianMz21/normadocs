@@ -134,6 +134,8 @@ class APAStylesHandler:
                 style = paragraph_style(self.doc.styles, style_name)
                 self._apply_font_style(style, font_name=body_font, size=body_size)
                 style.paragraph_format.line_spacing_rule = line_spacing
+                style.paragraph_format.space_before = Pt(0)
+                style.paragraph_format.space_after = Pt(0)
                 style.paragraph_format.first_line_indent = Inches(0.5)
                 style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
             except KeyError:
@@ -204,6 +206,8 @@ class APAStylesHandler:
         )
         heading.paragraph_format.alignment = cfg["align"]
         heading.paragraph_format.line_spacing_rule = line_spacing
+        heading.paragraph_format.space_before = Pt(0)
+        heading.paragraph_format.space_after = Pt(0)
         heading.paragraph_format.page_break_before = False
         indent = cfg["indent"]
         if indent:

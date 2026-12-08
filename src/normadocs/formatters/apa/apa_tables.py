@@ -146,7 +146,6 @@ class APATablesHandler:
         self._configure_table_look(table)
         self._clean_cells(table, font_size)
         self._apply_final_cell_formatting(table)
-        self._add_table_spacing(table)
 
     def _apply_table_layout(self, table: TableType) -> None:
         """Set FIXED layout, width and cell margins for table."""
@@ -542,24 +541,6 @@ class APATablesHandler:
         if old_keep is not None:
             p_pr.remove(old_keep)
         p_pr.append(OxmlElement("w:keepLines"))
-
-    def _add_table_spacing(self, table: TableType) -> None:
-        """Add spacing paragraph after a table when not followed by a Nota./Note. paragraph.
-
-        When a Nota./Note. paragraph immediately follows the table, double
-        spacing separates the note from the next body paragraph without
-        inserting an empty paragraph (which APA 7 forbids).
-        """
-        if self._has_existing_note_after(table):
-            return
-        spacing_p = OxmlElement("w:p")
-        spacing_p_pr = OxmlElement(_W_PPR)
-        spacing = OxmlElement(_W_SPACING)
-        spacing.set(qn(_W_LINE), "480")
-        spacing.set(qn(_W_LINE_RULE), "auto")
-        spacing_p_pr.append(spacing)
-        spacing_p.append(spacing_p_pr)
-        table._tbl.addnext(spacing_p)
 
     def _apply_apa_table_borders(self, table: TableType) -> None:
         """

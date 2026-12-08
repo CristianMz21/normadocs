@@ -10,7 +10,7 @@ Verifies paragraph formatting meets APA 7th Edition requirements:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .. import (
     CheckCategory,
@@ -53,9 +53,47 @@ class ParagraphsCheck:
         body_paragraphs = self._collect_body_paragraphs(paragraphs_info, skip_indexes)
         if not body_paragraphs:
             return issues
+        self._check_manual_line_breaks(paragraphs_info, ctx, issues)
         self._check_indent(body_paragraphs, ctx, issues)
         self._check_alignment(body_paragraphs, ctx, issues)
         return issues
+
+    def _check_manual_line_breaks(
+        self,
+        paragraphs_info: list[DOCXParagraphInfo],
+        ctx: VerificationContext,
+        issues: list[VerificationIssue],
+    ) -> None:
+        """Flag manual line breaks inside flowing paragraphs.
+
+        APA 7 separates blocks with double line spacing; a manual break
+        inside a paragraph (Markdown hard break) breaks the flow. Code
+        styles keep verbatim lines and headings are checked separately.
+        """
+        offenders = [
+            p
+            for p in paragraphs_info
+            if p.text.strip()
+            and p.line_breaks
+            and not (p.style_name or "").startswith("Heading")
+            and "Source" not in (p.style_name or "")
+            and (p.style_name or "") not in ("Code", "Preformatted", "HTMLPre")
+        ]
+        if not offenders:
+            return
+        severity: Literal["error", "warning"] = "error" if ctx.strict else "warning"
+        issues.append(
+            VerificationIssue(
+                check=f"{CheckCategory.PARAGRAPHS}.manual_line_breaks",
+                severity=severity,
+                expected="Flowing paragraph text without manual line breaks",
+                actual=f"{len(offenders)} paragraph(s) contain manual line breaks",
+                evidence=(
+                    "Manual breaks inside paragraphs (first at paragraph "
+                    f"index {paragraphs_info.index(offenders[0])})"
+                ),
+            )
+        )
 
     def _should_skip_body(self, p: DOCXParagraphInfo, state: _FilterState) -> bool:
         if not p.text.strip():

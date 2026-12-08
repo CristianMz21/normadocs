@@ -87,9 +87,11 @@ class APADocxFormatter(DocumentFormatter):
         self._citations.format_references()
         self._keywords.format_keywords()
         self._paragraphs.fix_text_spacing_global()
-        # Add required section page breaks after paragraph cleanup so the
-        # OpenXML break paragraphs are not removed by run consolidation.
+        # Section breaks use page_break_before on the heading itself; the
+        # final pass then removes any empty carrier/spacing paragraphs
+        # inserted by earlier handlers (APA 7 forbids blank paragraphs).
         self._page.add_section_page_breaks()
+        self._paragraphs.remove_empty_body_paragraphs()
 
         self._tables.add_table_header_bold()
         self._keywords.apply_foreign_word_italics()
