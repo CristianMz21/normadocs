@@ -106,20 +106,31 @@ def _assert_reference_opens_new_page(testcase, doc) -> None:
 
 
 def _assert_h1_sequence(testcase, doc, headings) -> None:
-    """All expected H1 sections present in order, tolerating a cover title.
+    """All expected H1 sections present in order, tolerating the repeated cover title.
 
-    The cover handler may insert the document title as a leading H1 when
-    the Markdown body starts directly with a section, so the assertion
-    accepts an optional extra first heading.
+    When the report opens with Resumen/Abstract, APA 7 places the repeated paper
+    title after the abstract (immediately before the body). Otherwise it sits
+    before the first heading.
     """
     paras = doc.paragraphs
     h1_texts = [p.text.strip() for p in paras if p.style.name == "Heading 1" and p.text.strip()]
     testcase.assertTrue(len(h1_texts) >= len(headings), f"H1 texts: {h1_texts}")
+    filtered = [h for h in h1_texts if h in headings]
     testcase.assertEqual(
-        h1_texts[len(h1_texts) - len(headings) :],
+        filtered,
         headings,
         f"H1 order/content mismatch: {h1_texts}",
     )
+    if (
+        headings
+        and headings[0].lower() in ("resumen", "abstract")
+        and len(h1_texts) > len(headings)
+    ):
+        testcase.assertEqual(
+            h1_texts[0],
+            headings[0],
+            f"Abstract must precede the repeated paper title: {h1_texts}",
+        )
 
 
 def _full_text(doc) -> str:
@@ -303,14 +314,21 @@ class TestInformeRealistaPdf(unittest.TestCase):
             shutil.rmtree(cls.output_dir)
 
     def test_pdf_created_without_blank_pages(self):
-        """PDF must exist, cover all sections, and contain zero blank pages."""
+        """PDF must exist, cover all sections, and contain zero blank or stranded-title pages."""
         self.assertEqual(self.cli_result.exit_code, 0, f"CLI failed: {self.cli_result.output}")
         self.assertTrue(self.pdf_path.exists())
         with fitz.open(str(self.pdf_path)) as pdf:
             self.assertGreaterEqual(len(pdf), 5, "PDF suspiciously short for a full report")
-            blank = [i for i, page in enumerate(pdf) if not page.get_text().strip()]
+            page_texts = [page.get_text() for page in pdf]
+            blank = [i for i, txt in enumerate(page_texts) if not txt.strip()]
             self.assertEqual(blank, [], f"Blank pages at indices {blank}")
-            pdf_text = "\n".join(page.get_text() for page in pdf)
+            # Page 2 (index 1) must hold Resumen, not a stranded repeated title
+            self.assertIn("Resumen", page_texts[1])
+            self.assertIn("Palabras clave", page_texts[1])
+            # Page 3 (index 2) must hold both the repeated paper title and Introducción
+            self.assertIn("Automatización de procesos administrativos", page_texts[2])
+            self.assertIn("Introducción", page_texts[2])
+            pdf_text = "\n".join(page_texts)
         for expected in EXPECTED_H1:
             self.assertIn(expected, pdf_text)
 

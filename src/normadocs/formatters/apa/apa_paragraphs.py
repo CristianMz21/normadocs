@@ -122,9 +122,14 @@ class ParagraphState:
     in_toc: bool = False
     in_abstract: bool = False
     just_left_abstract: bool = False
-    first_paragraph_after_heading: bool = False
     first_heading_seen: bool = False
     heading_levels: dict[str, int] = field(default_factory=dict)
+
+
+_ABSTRACT_HEADINGS = frozenset({"resumen", "abstract"})
+_TOC_HEADINGS = frozenset(
+    {"contenido", "tabla de contenido", "índice", "indice", "index", "table of contents"}
+)
 
 
 def _is_references_heading(stripped_lower: str) -> bool:
@@ -132,6 +137,16 @@ def _is_references_heading(stripped_lower: str) -> bool:
     return stripped_lower in REFERENCE_HEADINGS or stripped_lower.startswith(
         ("referencias ", "references ", "lista de referencias")
     )
+
+
+def _is_abstract_heading(style_name: str, stripped_lower: str) -> bool:
+    """Return whether a heading is a level-1 Abstract/Resumen heading."""
+    return style_name == _HEADING_1 and stripped_lower in _ABSTRACT_HEADINGS
+
+
+def _is_toc_heading(style_name: str, stripped_lower: str) -> bool:
+    """Return whether a heading is a level-1 Table of Contents heading."""
+    return style_name == _HEADING_1 and stripped_lower in _TOC_HEADINGS
 
 
 def _clear_paragraph(p: ParagraphType) -> ParagraphType:
@@ -196,8 +211,8 @@ class APAParagraphsHandler:
 
         APA 7 requires:
         - RESUMEN (Abstract): Title centered, bold, text without indent
-        - Body text paragraphs: First line indent of 0.5 inches
-        - First paragraph after any heading: No indent
+        - Body text paragraphs (including first after heading, Section 2.24):
+          First-line indent of 0.5 inches
         - References: Hanging indent (0.5 inches)
         """
         from .apa_styles import APAStylesHandler
@@ -205,13 +220,15 @@ class APAParagraphsHandler:
         styles_handler = APAStylesHandler(self.doc, self.config)
         state = ParagraphState(heading_levels=self._build_heading_level_map())
 
+
         for p in self.doc.paragraphs:
             style_name = paragraph_style_name(p)
             styles_handler._apply_font_to_paragraph(p)
             text_lower = p.text.lower()
+            merged_run_in = False
             if style_name.startswith("Heading"):
-                self._process_heading(p, state, style_name, text_lower)
-            self._apply_spacing(p, style_name)
+                merged_run_in = self._process_heading(p, state, style_name, text_lower)
+            self._apply_spacing(p, style_name, skip_keep_next=merged_run_in)
             if self._handle_toc_entry(p, state, style_name):
                 continue
             self._apply_body_formatting(p, state, style_name)
@@ -219,20 +236,26 @@ class APAParagraphsHandler:
 
     def _process_heading(
         self, p: ParagraphType, state: ParagraphState, style_name: str, text_lower: str
-    ) -> None:
-        """Dispatch heading handling and apply heading style."""
+    ) -> bool:
+        """Dispatch heading handling and apply heading style.
+
+        Returns:
+            True when a Level 4/5 run-in heading merged the following body
+            paragraph onto its line.
+        """
         heading_stripped = text_lower.strip().rstrip(".")
         if _is_references_heading(heading_stripped):
             self._handle_references_heading(p, state)
-        elif "resumen" in text_lower or "abstract" in text_lower:
+        elif _is_abstract_heading(style_name, heading_stripped):
             self._handle_abstract_heading(p, state)
-        elif "contenido" in text_lower or "index" in text_lower:
+        elif _is_toc_heading(style_name, heading_stripped):
             self._handle_toc_heading(p, state)
         else:
             self._handle_generic_heading(p, state, style_name, text_lower)
-        self._apply_heading_alignment(p, style_name)
+        merged_run_in = self._apply_heading_alignment(p, style_name)
         self._strip_heading_numbering(p)
         self._apply_heading_indent(p, style_name)
+        return merged_run_in
 
     def _handle_references_heading(self, p: ParagraphType, state: ParagraphState) -> None:
         """Update state for a references heading."""
@@ -240,7 +263,6 @@ class APAParagraphsHandler:
         state.in_toc = False
         state.in_abstract = False
         self._set_page_break_before(p)
-        state.first_paragraph_after_heading = True
 
     def _handle_abstract_heading(self, p: ParagraphType, state: ParagraphState) -> None:
         """Update state and formatting for abstract heading."""
@@ -266,7 +288,6 @@ class APAParagraphsHandler:
         del text_lower
         if style_name == _HEADING_1:
             self._handle_h1_page_break(p, state)
-            state.first_paragraph_after_heading = True
         if state.in_abstract or state.just_left_abstract:
             self._set_page_break_before(p)
             state.just_left_abstract = False
@@ -281,13 +302,13 @@ class APAParagraphsHandler:
         else:
             state.first_heading_seen = True
 
-    def _apply_heading_alignment(self, p: ParagraphType, style_name: str) -> None:
+    def _apply_heading_alignment(self, p: ParagraphType, style_name: str) -> bool:
         """Apply APA alignment and bold/italic per heading level."""
         if style_name == _HEADING_1:
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             for run in p.runs:
                 run.bold = True
-            return
+            return False
         config_map: dict[str, tuple[WD_ALIGN_PARAGRAPH, bool, bool]] = {
             "Heading 2": (WD_ALIGN_PARAGRAPH.LEFT, True, False),
             "Heading 3": (WD_ALIGN_PARAGRAPH.LEFT, True, True),
@@ -298,9 +319,10 @@ class APAParagraphsHandler:
             for run in p.runs:
                 run.bold = bold
                 run.italic = italic
-            return
+            return False
         if style_name in _RUN_IN_HEADINGS:
-            self._format_run_in_heading(p, italic=(style_name == _HEADING_5))
+            return self._format_run_in_heading(p, italic=(style_name == _HEADING_5))
+        return False
 
     def _strip_heading_numbering(self, p: ParagraphType) -> None:
         """Remove numbering property from headings."""
@@ -316,7 +338,9 @@ class APAParagraphsHandler:
         if style_name not in _RUN_IN_HEADINGS:
             p.paragraph_format.first_line_indent = Inches(0)
 
-    def _apply_spacing(self, p: ParagraphType, style_name: str) -> None:
+    def _apply_spacing(
+        self, p: ParagraphType, style_name: str, skip_keep_next: bool = False
+    ) -> None:
         """Apply line spacing and widow/orphan controls."""
         spacing_line = self._get_spacing_line()
         self._set_line_spacing(p, spacing_line)
@@ -324,7 +348,10 @@ class APAParagraphsHandler:
         p.paragraph_format.space_after = Pt(0)
         self._apply_paragraph_spacing_control(p)
         if style_name.startswith("Heading"):
-            self._apply_keep_with_next(p)
+            if skip_keep_next:
+                self._remove_keep_with_next(p)
+            else:
+                self._apply_keep_with_next(p)
 
     def _set_line_spacing(self, p: ParagraphType, spacing_line: str) -> None:
         """Set line spacing rule based on config."""
@@ -410,10 +437,9 @@ class APAParagraphsHandler:
             self._set_page_break_before(p)
             state.just_left_abstract = False
         if self._is_block_quote(text_strip):
-            state.first_paragraph_after_heading = False
             self._convert_block_quote(p, text_strip)
             return
-        self._apply_first_line_rule(p, state)
+        self._apply_first_line_rule(p)
 
     def _format_pandoc_block_text(
         self, p: ParagraphType, state: ParagraphState, text_strip: str
@@ -431,7 +457,6 @@ class APAParagraphsHandler:
         if state.just_left_abstract:
             self._set_page_break_before(p)
             state.just_left_abstract = False
-        state.first_paragraph_after_heading = False
         min_words = cast(int, self._get_block_quote_config().get("min_words", 40))
         if len(text_strip.split()) >= min_words:
             self._convert_block_quote(p, text_strip)
@@ -440,13 +465,9 @@ class APAParagraphsHandler:
             p.paragraph_format.first_line_indent = Inches(0)
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
-    def _apply_first_line_rule(self, p: ParagraphType, state: ParagraphState) -> None:
-        """Apply first-line indent rule based on heading proximity."""
-        if state.first_paragraph_after_heading:
-            p.paragraph_format.first_line_indent = Inches(0)
-            state.first_paragraph_after_heading = False
-        else:
-            p.paragraph_format.first_line_indent = Inches(0.5)
+    def _apply_first_line_rule(self, p: ParagraphType) -> None:
+        """Apply APA 7 Section 2.24 0.5 inch first-line indent to body paragraphs."""
+        p.paragraph_format.first_line_indent = Inches(0.5)
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         p_pr = p._element.get_or_add_pPr()
         jc = p_pr.get_or_add_jc()
@@ -459,12 +480,8 @@ class APAParagraphsHandler:
         at the top or bottom of a page.
         """
         p_pr = p._element.get_or_add_pPr()
-        widow_orphan = OxmlElement("w:widowControl")
-        p_pr.append(widow_orphan)
-        doc_grid = OxmlElement("w:docGrid")
-        doc_grid.set(qn("w:type"), "lines")
-        doc_grid.set(qn("w:linePitch"), "360")
-        p_pr.append(doc_grid)
+        if p_pr.find(qn("w:widowControl")) is None:
+            p_pr.append(OxmlElement("w:widowControl"))
 
     def _apply_keep_with_next(self, p: ParagraphType) -> None:
         """Apply keep-with-next to heading paragraphs per APA 7.
@@ -472,10 +489,18 @@ class APAParagraphsHandler:
         Headings should stay on the same page as the following paragraph.
         """
         p_pr = p._element.get_or_add_pPr()
-        keep_next = OxmlElement("w:keepNext")
-        p_pr.append(keep_next)
+        if p_pr.find(qn("w:keepNext")) is None:
+            p_pr.append(OxmlElement("w:keepNext"))
 
-    def _format_run_in_heading(self, p: ParagraphType, italic: bool) -> None:
+    def _remove_keep_with_next(self, p: ParagraphType) -> None:
+        """Remove w:keepNext from a run-in heading after merging body text."""
+        p_pr = p._element.find(qn("w:pPr"))
+        if p_pr is None:
+            return
+        for keep_next in p_pr.findall(qn("w:keepNext")):
+            p_pr.remove(keep_next)
+
+    def _format_run_in_heading(self, p: ParagraphType, italic: bool) -> bool:
         """Format a Level 4/5 heading as an APA 7 run-in heading.
 
         Level 4: indented, bold, ends with a period, text begins on the
@@ -483,6 +508,9 @@ class APAParagraphsHandler:
         body paragraph after the heading is merged onto the heading line so
         the text truly runs in, with explicit non-bold runs so the bold
         heading style does not bleed into the body text.
+
+        Returns:
+            True when the following body paragraph was merged into the heading.
         """
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         p.paragraph_format.first_line_indent = Inches(0.5)
@@ -490,7 +518,7 @@ class APAParagraphsHandler:
             run.bold = True
             run.italic = italic
         self._ensure_heading_period(p)
-        self._merge_next_paragraph_into_heading(p, italic)
+        return self._merge_next_paragraph_into_heading(p, italic)
 
     def _ensure_heading_period(self, p: ParagraphType) -> None:
         """Ensure run-in heading ends with a period."""
@@ -501,21 +529,21 @@ class APAParagraphsHandler:
         else:
             p.add_run(".")
 
-    def _merge_next_paragraph_into_heading(self, p: ParagraphType, italic: bool) -> None:
+    def _merge_next_paragraph_into_heading(self, p: ParagraphType, italic: bool) -> bool:
         """Merge the following body paragraph into a run-in heading."""
         from docx.text.paragraph import Paragraph
 
         next_el = p._element.getnext()
         if next_el is None or next_el.tag != qn("w:p"):
-            return
+            return False
         if next_el.findall(f".//{qn('w:drawing')}") or next_el.findall(f".//{qn('w:hyperlink')}"):
-            return
+            return False
         next_p = Paragraph(next_el, p._parent)
         next_style = next_p.style.name if next_p.style else ""
         if next_style not in (BODY_TEXT_STYLE, NORMAL_STYLE, "First Paragraph"):
-            return
+            return False
         if not next_p.text.strip():
-            return
+            return False
         runs = tuple(next_p.runs)
         if runs:
             runs[0].text = f" {runs[0].text.lstrip()}"
@@ -527,6 +555,7 @@ class APAParagraphsHandler:
         parent = next_el.getparent()
         if parent is not None:
             parent.remove(next_el)
+        return True
 
     def _get_block_quote_config(self) -> dict[str, Any]:
         """Get block-quote configuration with APA defaults."""
@@ -807,7 +836,12 @@ class APAParagraphsHandler:
         p.paragraph_format.first_line_indent = Inches(-0.5)
 
     def _format_reference_list(self, p: ParagraphType) -> None:
-        """Apply hanging indent without bullet for references."""
+        """Apply hanging indent without bullet/numbering for references."""
+        p_pr = p._element.find(qn("w:pPr"))
+        if p_pr is not None:
+            num_pr = p_pr.find(qn("w:numPr"))
+            if num_pr is not None:
+                p_pr.remove(num_pr)
         p.paragraph_format.left_indent = Inches(0.5)
         p.paragraph_format.first_line_indent = Inches(-0.5)
 
@@ -849,32 +883,27 @@ class APAParagraphsHandler:
                 continue
             if self._should_skip_body_indent(p, state, text, style_name):
                 continue
-            if state.first_paragraph_after_heading:
-                state.first_paragraph_after_heading = False
-                continue
             p.paragraph_format.first_line_indent = Inches(0.5)
 
     def _update_indent_state(self, p: ParagraphType, state: ParagraphState, text: str) -> None:
         """Update indent-tracking state for heading paragraphs."""
+        style_name = paragraph_style_name(p)
         text_lower = text.lower().strip().rstrip(".")
         if _is_references_heading(text_lower):
             state.in_references = True
             state.in_toc = False
             state.in_abstract = False
-            state.first_paragraph_after_heading = True
             return
-        if "contenido" in text_lower or "index" in text_lower:
+        if _is_toc_heading(style_name, text_lower):
             state.in_toc = True
             state.in_references = False
             state.in_abstract = False
             return
-        if "resumen" in text_lower or "abstract" in text_lower:
+        if _is_abstract_heading(style_name, text_lower):
             state.in_abstract = True
             state.in_toc = False
             state.in_references = False
             return
-        if paragraph_style_name(p) == _HEADING_1:
-            state.first_paragraph_after_heading = True
         state.in_references = False
         state.in_toc = False
         state.in_abstract = False

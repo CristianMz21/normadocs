@@ -508,6 +508,38 @@ class TestCoverBreakDedup(unittest.TestCase):
         self.assertEqual(len(titles), 1)
         self.assertFalse(titles[0].paragraph_format.page_break_before)
 
+    def test_cover_title_placed_after_resumen_and_keywords(self):
+        """With # Resumen, Page 1=Cover, Page 2=Resumen, Page 3=Repeated Title + Introducción."""
+        doc = Document()
+        doc.add_paragraph("Resumen", style="Heading 1")
+        doc.add_paragraph("Texto del resumen.", style="Normal")
+        doc.add_paragraph("Palabras clave: APA, pruebas", style="Normal")
+        doc.add_paragraph("Introducción", style="Heading 1")
+        doc.add_paragraph("Cuerpo de la introducción.", style="Normal")
+        from normadocs.formatters.apa.apa_cover import APACoverHandler
+
+        meta = DocumentMetadata(title="Título del Informe", author="Autor")
+        APACoverHandler(doc).add_cover_page(meta)
+
+        h1s = [p for p in doc.paragraphs if p.style and p.style.name == "Heading 1"]
+        self.assertEqual([p.text for p in h1s], ["Resumen", "Título del Informe", "Introducción"])
+        self.assertTrue(h1s[0].paragraph_format.page_break_before)
+        self.assertTrue(h1s[1].paragraph_format.page_break_before)
+        self.assertFalse(bool(h1s[2].paragraph_format.page_break_before))
+
+    def test_empty_title_does_not_insert_empty_heading(self):
+        """An empty meta.title must not insert an empty Heading 1 paragraph."""
+        doc = Document()
+        doc.add_paragraph("Introducción", style="Heading 1")
+        doc.add_paragraph("Cuerpo.", style="Normal")
+        from normadocs.formatters.apa.apa_cover import APACoverHandler
+
+        meta = DocumentMetadata(title="   ", author="Autor")
+        APACoverHandler(doc)._ensure_cover_title(meta)
+
+        h1s = [p for p in doc.paragraphs if p.style and p.style.name == "Heading 1"]
+        self.assertEqual([p.text for p in h1s], ["Introducción"])
+
 
 if __name__ == "__main__":
     unittest.main()

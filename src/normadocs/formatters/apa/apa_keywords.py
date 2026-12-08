@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, cast
 
-from docx.shared import Inches
 from docx.oxml.ns import qn
+from docx.shared import Inches
 
 from ...utils.docx_helpers import paragraph_style_name
 
@@ -119,11 +119,11 @@ class APAKeywordsHandler:
         )
 
     def format_keywords(self) -> None:
-        """Format 'Palabras clave' per APA 7.
+        """Format 'Palabras clave' per APA 7 Section 2.9.
 
         APA 7 requires:
         - Keywords on its own line after abstract
-        - Left indent of 0.5 inches
+        - First-line indent of 0.5 inches (left indent 0)
         - "Keywords:" label in italics
         """
         found_kw = self._format_keywords_paragraphs()
@@ -139,9 +139,8 @@ class APAKeywordsHandler:
         return False
 
     def _is_keywords_paragraph(self, p: ParagraphType) -> bool:
-        """Return True if paragraph contains keywords marker."""
-        text_lower = p.text.lower()
-        return "palabras clave" in text_lower or "keywords" in text_lower
+        """Return True if paragraph starts with a 'Keywords:' / 'Palabras clave:' label."""
+        return _KEYWORDS_RE.match(p.text.strip()) is not None
 
     def _format_single_keywords_paragraph(self, p: ParagraphType) -> None:
         """Format a single keywords paragraph."""
@@ -151,29 +150,52 @@ class APAKeywordsHandler:
             return
         label, content = match.groups()
         _clear_paragraph(p)
-        p.paragraph_format.left_indent = Inches(0.5)
-        p.paragraph_format.first_line_indent = Inches(0)
+        p.paragraph_format.left_indent = Inches(0)
+        p.paragraph_format.first_line_indent = Inches(0.5)
         r1 = p.add_run(label + " ")
         r1.italic = True
         self._apply_font_style(r1)
         r2 = p.add_run(content.strip())
         self._apply_font_style(r2)
 
+    def _preceded_by_repeated_title_with_break(
+        self, paragraphs: list[ParagraphType], intro_idx: int
+    ) -> bool:
+        """Return whether a repeated-title H1 with a page break precedes Introduction."""
+        from ...config import HEADING_1_STYLE
+        from .apa_page import APAPageHandler
+
+        for idx in range(intro_idx - 1, -1, -1):
+            prev = paragraphs[idx]
+            if not prev.text.strip():
+                continue
+            return paragraph_style_name(
+                prev
+            ) == HEADING_1_STYLE and APAPageHandler._has_page_break_before(prev)
+        return False
+
     def _add_page_break_before_introduction(self) -> None:
         """Add page break before the Introduction section.
 
-        APA 7: After keywords, the introduction starts on a new page.
+        APA 7: After keywords, the body starts on a new page. When the
+        repeated paper title already sits immediately before Introduction with
+        a page break, inserting another break here would strand the title on
+        its own page.
         """
+
         from docx.oxml import OxmlElement
         from docx.oxml.ns import qn
 
         from .apa_page import APAPageHandler
 
-        for p in self.doc.paragraphs:
+        paragraphs = self.doc.paragraphs
+        for idx, p in enumerate(paragraphs):
             if paragraph_style_name(p).startswith("Heading"):
                 text = p.text.strip().lower()
                 if "introducción" in text or "introduction" in text:
                     if APAPageHandler._has_page_break_before(p):
+                        break
+                    if self._preceded_by_repeated_title_with_break(paragraphs, idx):
                         break
                     break_paragraph = OxmlElement("w:p")
                     break_run = OxmlElement("w:r")

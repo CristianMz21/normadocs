@@ -102,8 +102,8 @@ class TestProcessParagraphs(unittest.TestCase):
 
             os.unlink(temp_path)
 
-    def test_first_paragraph_after_heading_has_no_indent(self):
-        """First paragraph after a heading should have NO first-line indent."""
+    def test_first_paragraph_after_heading_has_half_inch_indent(self):
+        """First paragraph after a heading gets 0.5in first-line indent (APA 7 Section 2.24)."""
         paragraphs = [
             {"text": "Introducción", "style": "Heading 1"},
             {"text": "Este es el primer párrafo después del encabezado.", "style": "Normal"},
@@ -114,22 +114,22 @@ class TestProcessParagraphs(unittest.TestCase):
             formatter._process_paragraphs()
 
             first_para = formatter.doc.paragraphs[1]
-            self.assertEqual(first_para.paragraph_format.first_line_indent, Inches(0))
+            self.assertEqual(first_para.paragraph_format.first_line_indent, Inches(0.5))
         finally:
             import os
 
             os.unlink(temp_path)
 
-    def test_first_paragraph_after_heading_stays_unindented_after_apply_body_indent(self):
-        """apply_body_indent must not add indent to the first paragraph after a heading."""
+    def test_first_paragraph_after_heading_stays_indented_after_apply_body_indent(self):
+        """apply_body_indent keeps 0.5in indent on the first and subsequent body paragraphs."""
         paragraphs = [
             {"text": "Introducción", "style": "Heading 1"},
             {
-                "text": "Primer párrafo después del encabezado que debe mantenerse sin sangría.",
+                "text": "Primer párrafo después del encabezado que debe llevar sangría APA.",
                 "style": "Normal",
             },
             {
-                "text": "Segundo párrafo consecutivo que sí debe llevar sangría de media pulgada.",
+                "text": "Segundo párrafo consecutivo que también lleva sangría de media pulgada.",
                 "style": "Normal",
             },
         ]
@@ -141,7 +141,7 @@ class TestProcessParagraphs(unittest.TestCase):
 
             first_para = formatter.doc.paragraphs[1]
             second_para = formatter.doc.paragraphs[2]
-            self.assertEqual(first_para.paragraph_format.first_line_indent, Inches(0))
+            self.assertEqual(first_para.paragraph_format.first_line_indent, Inches(0.5))
             self.assertEqual(second_para.paragraph_format.first_line_indent, Inches(0.5))
         finally:
             import os
@@ -716,6 +716,69 @@ class TestBlockQuotes(unittest.TestCase):
         APAParagraphsHandler(doc).process()
 
         self.assertIn('"cita breve"', doc.paragraphs[0].text)
+
+
+class TestHeadingAndOoxmlRegressions(unittest.TestCase):
+    """Regression tests for heading false positives, OOXML validity, and run-in keepNext."""
+
+    def test_h2_resumen_substring_does_not_trigger_abstract_or_page_break(self):
+        """'## Resumen de resultados' must NOT force a page break or enter abstract mode."""
+        doc = Document()
+        doc.add_paragraph("Resultados", style="Heading 1")
+        doc.add_paragraph("Resumen de resultados", style="Heading 2")
+        doc.add_paragraph("Este párrafo pertenece al cuerpo y debe tener sangría.", style="Normal")
+
+        handler = APAParagraphsHandler(doc)
+        handler.process()
+        handler.apply_body_indent()
+
+        h2 = doc.paragraphs[1]
+        body = doc.paragraphs[2]
+        self.assertFalse(bool(h2.paragraph_format.page_break_before))
+        self.assertEqual(body.paragraph_format.first_line_indent, Inches(0.5))
+
+    def test_spacing_control_has_no_docgrid_and_deduplicates_widow_and_keep_next(self):
+        """No invalid w:docGrid in pPr and no duplicate w:widowControl or w:keepNext."""
+        doc = Document()
+        heading = doc.add_paragraph("Método", style="Heading 1")
+        handler = APAParagraphsHandler(doc)
+
+        handler._apply_paragraph_spacing_control(heading)
+        handler._apply_paragraph_spacing_control(heading)
+        handler._apply_keep_with_next(heading)
+        handler._apply_keep_with_next(heading)
+
+        p_pr = heading._element.find(qn("w:pPr"))
+        self.assertIsNotNone(p_pr)
+        self.assertEqual(p_pr.findall(qn("w:docGrid")), [])
+        self.assertEqual(len(p_pr.findall(qn("w:widowControl"))), 1)
+        self.assertEqual(len(p_pr.findall(qn("w:keepNext"))), 1)
+
+    def test_merged_run_in_heading_has_no_keep_next(self):
+        """Level 4/5 run-in headings merged with body text must not keep w:keepNext."""
+        doc = Document()
+        doc.add_paragraph("Hallazgos clave", style="Heading 4")
+        doc.add_paragraph("El efecto observado fue consistente.", style="Body Text")
+
+        APAParagraphsHandler(doc).process()
+
+        p_pr = doc.paragraphs[0]._element.find(qn("w:pPr"))
+        self.assertIsNotNone(p_pr)
+        self.assertEqual(p_pr.findall(qn("w:keepNext")), [])
+
+    def test_reference_list_removes_num_pr(self):
+        """References formatted as a list must have w:numPr removed."""
+        doc = Document()
+        ref = doc.add_paragraph("Smith, J. (2024). Title. Publisher.", style="Normal")
+        p_pr = ref._element.get_or_add_pPr()
+        num_pr = OxmlElement("w:numPr")
+        p_pr.append(num_pr)
+
+        APAParagraphsHandler(doc)._format_reference_list(ref)
+
+        self.assertIsNone(p_pr.find(qn("w:numPr")))
+        self.assertEqual(ref.paragraph_format.left_indent, Inches(0.5))
+        self.assertEqual(ref.paragraph_format.first_line_indent, Inches(-0.5))
 
 
 if __name__ == "__main__":

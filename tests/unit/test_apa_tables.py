@@ -345,6 +345,49 @@ class TestAddTableNotes(unittest.TestCase):
         full_text = "\n".join(p.text for p in doc.paragraphs)
         self.assertIn("Nota.", full_text)
 
+    def test_no_blank_paragraph_between_table_and_nota(self):
+        """No blank paragraph is inserted between table and Nota., nor after Nota."""
+        doc = Document()
+        tbl = doc.add_table(rows=2, cols=2)
+        tbl.rows[0].cells[0].text = "ColA"
+        tbl.rows[0].cells[1].text = "ColB"
+        tbl.rows[1].cells[0].text = "ValA"
+        tbl.rows[1].cells[1].text = "ValB"
+        doc.add_paragraph("Nota. Elaboración propia.")
+        doc.add_paragraph("Párrafo siguiente.")
+
+        formatter = APADocxFormatter.__new__(APADocxFormatter)
+        formatter.doc = doc
+        formatter._add_table_notes()
+        formatter._format_tables()
+
+        after_table = tbl._tbl.getnext()
+        self.assertIsNotNone(after_table)
+        self.assertEqual(after_table.tag, qn("w:p"))
+        self.assertTrue("".join(after_table.itertext()).strip().startswith("Nota."))
+        after_nota = after_table.getnext()
+        self.assertIsNotNone(after_nota)
+        self.assertEqual(after_nota.text.strip(), "Párrafo siguiente.")
+        nota_count = sum(1 for p in doc.paragraphs if p.text.strip().startswith("Nota."))
+        self.assertEqual(nota_count, 1)
+
+    def test_no_nowrap_or_invalid_ooxml_elements(self):
+        """Formatted tables must omit w:noWrap, w:overflow, and w:tblSplit, with title w:after=0."""
+        doc, _ = _make_doc_with_tables(num_tables=1, cols=3)
+        formatter = APADocxFormatter.__new__(APADocxFormatter)
+        formatter.doc = doc
+        formatter._add_table_captions()
+        formatter._format_tables()
+
+        tbl = doc.tables[0]._tbl
+        self.assertEqual(tbl.findall(f".//{qn('w:noWrap')}"), [])
+        self.assertEqual(tbl.findall(f".//{qn('w:overflow')}"), [])
+        self.assertEqual(tbl.findall(f".//{qn('w:tblSplit')}"), [])
+        title_p = formatter._tables._build_title_paragraph("Sample Title")
+        spacing = title_p.find(f".//{qn('w:spacing')}")
+        self.assertIsNotNone(spacing)
+        self.assertEqual(spacing.get(qn("w:after")), "0")
+
 
 if __name__ == "__main__":
     unittest.main()

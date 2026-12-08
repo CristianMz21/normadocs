@@ -247,6 +247,7 @@ class TestAPAVerifierEndToEnd(unittest.TestCase):
         intro_body = doc.add_paragraph("Introduction content for the report structure.")
         intro_body.paragraph_format.first_line_indent = Inches(0.5)
         intro_body.paragraph_format.line_spacing = 2.0
+        intro_body.alignment = alignment
         style_run(intro_body.runs[0])
 
         development_heading = doc.add_paragraph("Desarrollo", style="Heading 1")
@@ -258,6 +259,7 @@ class TestAPAVerifierEndToEnd(unittest.TestCase):
         development_body = doc.add_paragraph("Development content for the report structure.")
         development_body.paragraph_format.first_line_indent = Inches(0.5)
         development_body.paragraph_format.line_spacing = 2.0
+        development_body.alignment = alignment
         style_run(development_body.runs[0])
 
         conclusion_heading = doc.add_paragraph("Conclusiones", style="Heading 1")
@@ -269,6 +271,7 @@ class TestAPAVerifierEndToEnd(unittest.TestCase):
         conclusion_body = doc.add_paragraph("Conclusions content for the report structure.")
         conclusion_body.paragraph_format.first_line_indent = Inches(0.5)
         conclusion_body.paragraph_format.line_spacing = 2.0
+        conclusion_body.alignment = alignment
         style_run(conclusion_body.runs[0])
 
         for i in range(3):

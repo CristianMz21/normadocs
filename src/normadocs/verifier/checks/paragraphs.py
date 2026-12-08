@@ -33,7 +33,6 @@ class _FilterState:
     in_abstract: bool = False
     in_references: bool = False
     in_toc: bool = False
-    skip_first_body_after_heading: bool = False
 
 
 class ParagraphsCheck:
@@ -69,12 +68,7 @@ class ParagraphsCheck:
             return True
         if self._is_caption_or_digit(p):
             return True
-        if p.alignment == "center":
-            return True
-        if state.skip_first_body_after_heading:
-            state.skip_first_body_after_heading = False
-            return True
-        return False
+        return p.alignment == "center"
 
     def _collect_body_paragraphs(
         self,
@@ -97,26 +91,27 @@ class ParagraphsCheck:
         style_name = p.style_name or ""
         if not style_name.startswith("Heading"):
             return False
-        text_lower = p.text.strip().lower()
-        self._update_heading_state(text_lower, state)
-        state.skip_first_body_after_heading = True
+        text_lower = p.text.strip().lower().rstrip(".")
+        self._update_heading_state(style_name, text_lower, state)
         return True
 
-    def _update_heading_state(self, text_lower: str, state: _FilterState) -> None:
+    def _update_heading_state(self, style_name: str, text_lower: str, state: _FilterState) -> None:
         ref_keywords = ("referencias", "references", "bibliografía", "bibliography")
-        abstract_keywords = ("resumen", "abstract")
-        toc_keywords = ("contenido", "contents", "index", "índice")
+        abstract_titles = frozenset({"resumen", "abstract"})
+        toc_titles = frozenset(
+            {"contenido", "tabla de contenido", "contents", "table of contents", "index", "índice"}
+        )
         if any(k in text_lower for k in ref_keywords):
             state.in_references = True
             state.in_abstract = False
             state.in_toc = False
             return
-        if any(k in text_lower for k in abstract_keywords):
+        if style_name == "Heading 1" and text_lower in abstract_titles:
             state.in_abstract = True
             state.in_references = False
             state.in_toc = False
             return
-        if any(k in text_lower for k in toc_keywords):
+        if style_name == "Heading 1" and text_lower in toc_titles:
             state.in_toc = True
             state.in_references = False
             state.in_abstract = False

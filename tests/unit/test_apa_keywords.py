@@ -143,8 +143,8 @@ class TestFormatKeywords(unittest.TestCase):
 
             os.unlink(temp_path)
 
-    def test_keywords_left_indent_half_inch(self):
-        """Keywords paragraph should have 0.5 inch left indent."""
+    def test_keywords_first_line_indent_half_inch(self):
+        """Keywords paragraph has 0.5in first-line indent and 0 left indent (APA 7 Section 2.9)."""
         paragraphs = [
             {"text": "Resumen", "style": "Heading 1"},
             {"text": "Abstract text.", "style": "Normal"},
@@ -156,15 +156,73 @@ class TestFormatKeywords(unittest.TestCase):
             meta = DocumentMetadata(title="Test", author="Author")
             formatter._format_keywords(meta)
 
-            # Find the keywords paragraph
-            kw_para = None
-            for p in formatter.doc.paragraphs:
-                if "keywords" in p.text.lower():
-                    kw_para = p
-                    break
-
+            kw_para = next(
+                (p for p in formatter.doc.paragraphs if "keywords" in p.text.lower()),
+                None,
+            )
             self.assertIsNotNone(kw_para)
-            self.assertEqual(kw_para.paragraph_format.left_indent, Inches(0.5))
+            self.assertEqual(kw_para.paragraph_format.left_indent, Inches(0))
+            self.assertEqual(kw_para.paragraph_format.first_line_indent, Inches(0.5))
+        finally:
+            import os
+
+            os.unlink(temp_path)
+
+    def test_mention_without_colon_does_not_abort_keywords_search(self):
+        """A paragraph mentioning 'palabras clave' without a colon must not stop the search."""
+        paragraphs = [
+            {"text": "Resumen", "style": "Heading 1"},
+            {
+                "text": "Este resumen define las palabras clave del estudio en detalle.",
+                "style": "Normal",
+            },
+            {"text": "Palabras clave: APA, formato, prueba", "style": "Normal"},
+        ]
+        formatter, temp_path = self._create_formatter_with_doc(paragraphs)
+
+        try:
+            meta = DocumentMetadata(title="Test", author="Author")
+            formatter._format_keywords(meta)
+
+            kw_para = next(
+                (p for p in formatter.doc.paragraphs if p.text.startswith("Palabras clave:")),
+                None,
+            )
+            self.assertIsNotNone(kw_para)
+            self.assertTrue(kw_para.runs[0].italic)
+            self.assertEqual(kw_para.paragraph_format.first_line_indent, Inches(0.5))
+            self.assertEqual(kw_para.paragraph_format.left_indent, Inches(0))
+        finally:
+            import os
+
+            os.unlink(temp_path)
+
+    def test_introduction_break_skipped_after_repeated_title_with_break(self):
+        """No page break is inserted before Introduction when repeated title already breaks."""
+        paragraphs = [
+            {"text": "Resumen", "style": "Heading 1"},
+            {"text": "Texto del resumen.", "style": "Normal"},
+            {"text": "Palabras clave: APA, prueba", "style": "Normal"},
+            {"text": "Título Repetido del Informe", "style": "Heading 1"},
+            {"text": "Introducción", "style": "Heading 1"},
+        ]
+        formatter, temp_path = self._create_formatter_with_doc(paragraphs)
+
+        try:
+            repeated = next(
+                p for p in formatter.doc.paragraphs if p.text == "Título Repetido del Informe"
+            )
+            repeated.paragraph_format.page_break_before = True
+            meta = DocumentMetadata(title="Título Repetido del Informe", author="Author")
+            formatter._format_keywords(meta)
+
+            intro = next(p for p in formatter.doc.paragraphs if p.text == "Introducción")
+            previous = intro._element.getprevious()
+            self.assertIsNotNone(previous)
+            self.assertEqual(
+                [br.get(qn("w:type")) for br in previous.iter(qn("w:br"))],
+                [],
+            )
         finally:
             import os
 

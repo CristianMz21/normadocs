@@ -200,7 +200,6 @@ class APATablesHandler:
         self._set_valign_top(tc_pr)
         self._set_cell_margins(tc_pr)
         self._set_cell_paragraphs_left(cell)
-        self._ensure_no_wrap(tc_pr)
 
     def _ensure_tc_pr(self, cell: CellType) -> Any:
         """Ensure tcPr exists for cell."""
@@ -233,20 +232,12 @@ class APATablesHandler:
         tc_pr.append(tc_mar)
 
     def _set_cell_paragraphs_left(self, cell: CellType) -> None:
-        """Left-align cell paragraphs and set overflow."""
+        """Left-align cell paragraphs."""
         for p in cell.paragraphs:
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
             p_pr = p._element.get_or_add_pPr()
             jc = p_pr.get_or_add_jc()
             jc.set(qn(_W_VAL), "left")
-            overflow = OxmlElement("w:overflow")
-            overflow.set(qn(_W_VAL), "continue")
-            p_pr.append(overflow)
-
-    def _ensure_no_wrap(self, tc_pr: Any) -> None:
-        """Ensure noWrap is present."""
-        if tc_pr.find(qn("w:noWrap")) is None:
-            tc_pr.append(OxmlElement("w:noWrap"))
 
     def _determine_font_size(self, table: TableType) -> int:
         """Determine font size based on column count."""
@@ -420,13 +411,12 @@ class APATablesHandler:
         return bool(runs) and all(r.italic for r in runs if r.text.strip())
 
     def _configure_table_look(self, table: TableType) -> None:
-        """Add table look and split properties."""
+        """Add table look properties."""
         tbl_pr_elem = table._tbl.tblPr
         if tbl_pr_elem is None:
             tbl_pr_elem = OxmlElement("w:tblPr")
             table._tbl.insert(0, tbl_pr_elem)
         self._set_tbl_look(tbl_pr_elem)
-        self._set_tbl_split(tbl_pr_elem)
 
     def _set_tbl_look(self, tbl_pr_elem: Any) -> None:
         """Set tblLook element."""
@@ -437,15 +427,6 @@ class APATablesHandler:
         tbl_look.set(qn("w:hBand"), "1")
         tbl_look.set(qn("w:vBand"), "1")
         tbl_pr_elem.append(tbl_look)
-
-    def _set_tbl_split(self, tbl_pr_elem: Any) -> None:
-        """Set tblSplit to prevent row splitting."""
-        existing = tbl_pr_elem.find(qn("w:tblSplit"))
-        if existing is not None:
-            tbl_pr_elem.remove(existing)
-        tbl_split = OxmlElement("w:tblSplit")
-        tbl_split.set(qn(_W_VAL), "0")
-        tbl_pr_elem.append(tbl_split)
 
     def _clean_cells(self, table: TableType, font_size: int) -> None:
         """Clean and merge cell text for all cells."""
@@ -563,7 +544,14 @@ class APATablesHandler:
         p_pr.append(OxmlElement("w:keepLines"))
 
     def _add_table_spacing(self, table: TableType) -> None:
-        """Add spacing paragraph after table."""
+        """Add spacing paragraph after a table when not followed by a Nota./Note. paragraph.
+
+        When a Nota./Note. paragraph immediately follows the table, double
+        spacing separates the note from the next body paragraph without
+        inserting an empty paragraph (which APA 7 forbids).
+        """
+        if self._has_existing_note_after(table):
+            return
         spacing_p = OxmlElement("w:p")
         spacing_p_pr = OxmlElement(_W_PPR)
         spacing = OxmlElement(_W_SPACING)
@@ -719,7 +707,7 @@ class APATablesHandler:
         jc2.set(qn(_W_VAL), "left")
         title_p_pr.append(jc2)
         spacing2 = OxmlElement(_W_SPACING)
-        spacing2.set(qn(_W_AFTER), "120")
+        spacing2.set(qn(_W_AFTER), "0")
         spacing2.set(qn(_W_LINE), "480")
         spacing2.set(qn(_W_LINE_RULE), "auto")
         title_p_pr.append(spacing2)
@@ -989,13 +977,24 @@ class APATablesHandler:
             return "Matriz de evaluación técnica y ponderación de criterios por proveedor."
         return "Comparación de costos directos entre proveedores evaluados."
 
+    @staticmethod
+    def _has_existing_note_after(table: TableType) -> bool:
+        """Return whether the paragraph immediately following the table is already a note."""
+        next_el = table._tbl.getnext()
+        if next_el is None or next_el.tag != qn("w:p"):
+            return False
+        text = "".join(next_el.itertext()).strip().lower()
+        return text.startswith(("nota.", "note."))
+
     def _insert_notes(
         self, tables: tuple[TableType, ...] | list[TableType], descriptions: list[str]
     ) -> None:
-        """Insert nota paragraphs after each table."""
+        """Insert nota paragraphs after each table unless a note already follows it."""
         for idx, table in enumerate(tables):
             parent = table._tbl.getparent()
             if parent is None:
+                continue
+            if self._has_existing_note_after(table):
                 continue
             table_idx = parent.index(table._tbl)
             desc = descriptions[idx] if idx < len(descriptions) else ""

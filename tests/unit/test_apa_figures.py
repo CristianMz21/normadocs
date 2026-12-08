@@ -468,5 +468,47 @@ class TestApplyFontStyle(unittest.TestCase):
         self.assertTrue(run.italic)
 
 
+class TestFigureKeepNext(unittest.TestCase):
+    """Regression tests for keeping figure captions and image+Nota together."""
+
+    def test_generated_and_normalized_captions_have_keep_next(self):
+        """Both generated and normalized figure captions must set w:keepNext."""
+        doc = Document()
+        _add_paragraph_with_drawing(doc, descr="Diagrama de flujo")
+        doc.add_paragraph("Texto explicativo entre figuras.")
+        _add_paragraph_with_drawing(doc, descr="Arquitectura")
+        doc.add_paragraph("Figura 2. Arquitectura propuesta")
+
+        handler = APAFiguresHandler(doc)
+        handler.add_figure_captions()
+
+        captions = [p for p in doc.paragraphs if p.text.strip().startswith(("Figure ", "Figura "))]
+        self.assertEqual(len(captions), 2)
+        for cap in captions:
+            p_pr = cap._element.find(qn("w:pPr"))
+            self.assertIsNotNone(p_pr)
+            self.assertIsNotNone(p_pr.find(qn("w:keepNext")))
+
+    def test_centered_image_followed_by_nota_has_keep_next(self):
+        """Image paragraph followed by Nota. gets w:keepNext; without Nota. it does not."""
+        doc = Document()
+        _add_paragraph_with_drawing(doc, descr="Imagen con nota")
+        doc.add_paragraph("Nota. Fuente propia.")
+        _add_paragraph_with_drawing(doc, descr="Imagen sin nota")
+        doc.add_paragraph("Texto normal del cuerpo.")
+
+        handler = APAFiguresHandler(doc)
+        handler.format_figures()
+
+        img_with_nota = doc.paragraphs[0]
+        img_without_nota = doc.paragraphs[2]
+        p_pr_with = img_with_nota._element.find(qn("w:pPr"))
+        self.assertIsNotNone(p_pr_with)
+        self.assertIsNotNone(p_pr_with.find(qn("w:keepNext")))
+        p_pr_without = img_without_nota._element.find(qn("w:pPr"))
+        keep_without = p_pr_without.find(qn("w:keepNext")) if p_pr_without is not None else None
+        self.assertIsNone(keep_without)
+
+
 if __name__ == "__main__":
     unittest.main()

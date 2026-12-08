@@ -214,12 +214,23 @@ class APAFiguresHandler:
                 return str((c_nv_pr.get(_DESCR, "") or c_nv_pr.get(_NAME, "")).strip())
         return ""
 
+    @staticmethod
+    def _ensure_keep_next(p_pr: Any) -> None:
+        """Ensure w:keepNext is present on a paragraph properties element."""
+        if p_pr.find(qn("w:keepNext")) is None:
+            p_pr.append(OxmlElement("w:keepNext"))
+
     def _center_image_paragraph(self, p: Any) -> None:
-        """Center image paragraph and clear spacing."""
+        """Center image paragraph, clear spacing, and keep with following Nota."""
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.first_line_indent = Inches(0)
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(0)
+        nxt = p._element.getnext()
+        if nxt is not None and nxt.tag == qn(_W_P):
+            next_text = "".join(nxt.itertext()).strip().lower()
+            if next_text.startswith(("nota.", "note.")):
+                self._ensure_keep_next(p._element.get_or_add_pPr())
 
     def _scale_image_drawings(self, p: Any) -> None:
         """Scale oversized drawings to fit page."""
@@ -317,12 +328,13 @@ class APAFiguresHandler:
             img_p._element.addprevious(caption_el)
 
     def _normalize_caption_runs(self, caption_re: Any) -> None:
-        """Normalize caption paragraphs into bold label + italic title."""
+        """Normalize caption paragraphs into bold label + italic title and keep with image."""
         for para in self.doc.paragraphs:
             text = para.text.strip()
             m = caption_re.match(text)
             if not m:
                 continue
+            self._ensure_keep_next(para._element.get_or_add_pPr())
             label, num, title = m.group(1), m.group(2), m.group(3).strip()
             runs = para.runs
             if self._is_caption_formatted(runs, title):
@@ -405,6 +417,7 @@ class APAFiguresHandler:
         spacing.set(qn(_W_LINE), "480")
         spacing.set(qn(_W_LINE_RULE), "auto")
         p_pr.append(spacing)
+        self._ensure_keep_next(p_pr)
         p_el.append(p_pr)
         p_el.append(self._build_label_run(prefix, number))
         if title:

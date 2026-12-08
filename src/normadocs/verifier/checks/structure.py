@@ -373,7 +373,7 @@ class StructureCheck:
             "references": [],
             "appendix": [],
         }
-        for index, paragraph, level in headings[1:]:
+        for index, paragraph, level in headings:
             normalized = self._normalize(paragraph.text)
             self._assign_section(normalized, index, paragraph, level, sections)
         return sections

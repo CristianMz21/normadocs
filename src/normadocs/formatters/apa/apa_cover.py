@@ -178,8 +178,8 @@ class APACoverHandler:
     def _build_elements_with_spacers(
         self, content_lines: list[tuple[str, bool]]
     ) -> list[tuple[str, bool]]:
-        """Prefix spacers to position title in upper third."""
-        n_spacers = 6
+        """Prefix spacers to position title in upper third (APA 7: 3-4 blank lines)."""
+        n_spacers = 4
         elements: list[tuple[str, bool]] = [("", False)] * n_spacers
         elements.extend(content_lines)
         return elements
@@ -217,20 +217,62 @@ class APACoverHandler:
         if not last_p.text.strip():
             last_p._element.getparent().remove(last_p._element)
 
+    _ABSTRACT_HEADINGS = frozenset({"resumen", "abstract"})
+    _KEYWORDS_PREFIXES = ("palabras clave", "keywords")
+
     def _ensure_cover_title(self, meta: DocumentMetadata) -> None:
-        """Repeat title as centered bold heading on first text page when needed."""
+        """Repeat title as centered bold heading on first body text page when needed."""
+        if not meta.title or not meta.title.strip():
+            return
         first_heading = self._find_first_heading()
         if first_heading is None:
             return
         if self._has_title_heading(meta):
             return
-        title_heading = first_heading.insert_paragraph_before(meta.title)
+        anchor = self._resolve_title_anchor(first_heading)
+        if anchor is None:
+            return
+        title_heading = anchor.insert_paragraph_before(meta.title)
         title_heading.style = first_heading.style
         title_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
         if not has_page_break_before(title_heading):
             title_heading.paragraph_format.page_break_before = True
+        if bool(anchor.paragraph_format.page_break_before):
+            anchor.paragraph_format.page_break_before = False
         for run in title_heading.runs:
             run.bold = True
+
+    def _resolve_title_anchor(self, first_heading: Any) -> Any | None:
+        """Return the paragraph before which the repeated title should be inserted.
+
+        When the document starts with an Abstract/Resumen heading, APA 7 places
+        the repeated paper title at the top of the first body text page (after
+        the abstract and keywords), not before the abstract.
+        """
+        normalized = first_heading.text.strip().rstrip(".").casefold()
+        if normalized not in self._ABSTRACT_HEADINGS:
+            return first_heading
+        return self._find_body_start_after_abstract(first_heading)
+
+    def _find_body_start_after_abstract(self, abstract_heading: Any) -> Any | None:
+        """Find the first body heading or paragraph after the abstract/keywords block."""
+        seen_abstract = False
+        passed_keywords = False
+        for p in self.doc.paragraphs:
+            if not seen_abstract:
+                if p._element is abstract_heading._element:
+                    seen_abstract = True
+                continue
+            text = p.text.strip()
+            if not text:
+                continue
+            if paragraph_style_name(p).startswith("Heading"):
+                return p
+            if passed_keywords:
+                return p
+            if text.casefold().startswith(self._KEYWORDS_PREFIXES):
+                passed_keywords = True
+        return None
 
     def _find_first_heading(self) -> Any | None:
         """Return the first Heading 1 paragraph with text, if any."""
